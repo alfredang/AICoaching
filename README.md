@@ -43,6 +43,22 @@ The coaching pattern is simple:
 
 API keys entered in AI mode are kept only in the current browser tab and are cleared when the tab closes. Never use a production key.
 
+## AI Agent Security Lab
+
+**Live:** https://alfredang.github.io/AICoaching/security/
+
+Five hands-on labs on the risks that come with AI agents, set at Meridian Services (fictitious). Learners attack the agent first, then switch on one defence at a time:
+
+| Lab | The attack | The defence that holds |
+|---|---|---|
+| 1 Prompt injection | Instructions hidden in an email the triage agent reads | Permission control and human approval, checked in code |
+| 2 Jailbreak | Role-play, "test mode", step-by-step pressure, fake authority in the chat | A hard refund cap and an output check, outside the model |
+| 3 Data leakage | A coordinator pastes a ticket with an NRIC and phone number into an outside AI tool | Mask personal data before it leaves; approved tool only |
+| 4 Shadow AI | Six workplace situations to sort | Ask, approve fast, one-page policy |
+| 5 Bias and blame | Two identical faults, different client tiers | Paired-case test, hide the tier, a named DRI |
+
+Each lab marks whether a defence lives **in the prompt** (helps, can be talked around) or **in code** (holds even when the model is fooled). Live mode calls Anthropic Claude Haiku 5.5 from the browser with the learner's own key (kept in session storage, sent only to api.anthropic.com); without a key the labs run in demo mode with scripted agent behaviour. Source: `role-play-simulator/security/index.html`.
+
 ## Presentation
 
 The visual 10-slide deck is designed for Dr Alfred Ang's CoP@Makerspace practitioner sharing on 27 August 2026. It includes timed speaker notes and a QR code to the live simulator.
