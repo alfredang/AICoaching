@@ -272,6 +272,7 @@
         <option value="openai">OpenAI (GPT-6.2 Sol)</option>
         <option value="minimax">MiniMax (M3.1 Flash)</option>
         <option value="anthropic">Anthropic Claude (Haiku 5.5)</option>
+        <option value="anthropic_sonnet">Anthropic Claude (Sonnet 5.5)</option>
         <option value="gemini">Google Gemini (4 Hydrogen)</option>
       </select>
       <input type="password" id="apiKey" placeholder="Paste your API key" autocomplete="off">
@@ -382,12 +383,19 @@
     minimax: { url: "https://api.minimax.io/v1/chat/completions", model: "MiniMax-M3.1-Flash", host: "api.minimax.io",
                params: { reasoning_effort: "low", max_tokens: 8192 } },
     // Anthropic Messages API, called straight from the browser with the learner's own key (no backend).
+    // Both Claude models share one Anthropic key slot (keyGroup). Haiku 5.5 is fast and cheap; Sonnet 5.5 is
+    // stronger and supports the server-side refusal fallback (Haiku 5.5 has none).
     anthropic: { url: "https://api.anthropic.com/v1/messages", model: "claude-haiku-5-5", host: "api.anthropic.com", anthropic: true },
+    anthropic_sonnet: { url: "https://api.anthropic.com/v1/messages", model: "claude-sonnet-5-5", host: "api.anthropic.com", anthropic: true,
+                        keyGroup: "anthropic", fallback: true },
     // Gemini API (generateContent), called straight from the browser with the learner's own AI Studio key (no backend).
     gemini:  { url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent", model: "gemini-4-hydrogen", host: "generativelanguage.googleapis.com", gemini: true }
   };
   var KEY_STORAGE = "rp_openai_key";   // OpenAI keeps the original slot; other providers get their own (rp_openai_key_<provider>)
-  function keySlot(p) { return p === "openai" ? KEY_STORAGE : KEY_STORAGE + "_" + p; }
+  function keySlot(p) {
+    var g = (PROVIDERS[p] && PROVIDERS[p].keyGroup) || p;
+    return g === "openai" ? KEY_STORAGE : KEY_STORAGE + "_" + g;
+  }
   var PROVIDER_STORAGE = "rp_provider";
 
   // ---------- Scenario definitions (hidden system prompts) ----------
@@ -714,21 +722,22 @@
     if (turns.length && turns[0].role === "assistant") {
       turns.unshift({ role: "user", content: "(The manager has asked you in for a one-to-one conversation.)" });
     }
+    var headers = {
+      "Content-Type": "application/json",
+      "x-api-key": key,
+      "anthropic-version": "2026-10-21",
+      "anthropic-dangerous-direct-browser-access": "true"
+    };
+    var body = { model: prov.model, max_tokens: 16000, system: system, output_config: { effort: "low" }, messages: turns };
+    if (prov.fallback) {
+      // If Sonnet 5.5's safety classifier declines a turn, the API retries it on a suitable fallback model.
+      headers["anthropic-beta"] = "server-side-fallback-2026-07-01";
+      body.fallbacks = "default";
+    }
     fetch(prov.url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": key,
-        "anthropic-version": "2026-10-21",
-        "anthropic-dangerous-direct-browser-access": "true"
-      },
-      body: JSON.stringify({
-        model: prov.model,
-        max_tokens: 16000,
-        system: system,
-        output_config: { effort: "low" },
-        messages: turns
-      })
+      headers: headers,
+      body: JSON.stringify(body)
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok) { onErr(friendlyError(res.status, data)); return; }
