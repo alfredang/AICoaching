@@ -272,9 +272,11 @@
         <option value="openai">OpenAI (GPT-4o-mini)</option>
         <option value="minimax">MiniMax (M2.7)</option>
         <option value="anthropic">Anthropic Claude (Haiku 5.5)</option>
+        <option value="gemini">Google Gemini (4 Hydrogen)</option>
       </select>
       <input type="password" id="apiKey" placeholder="Paste your API key" autocomplete="off">
       <button class="primary" id="saveKeyBtn">Save key</button>
+      <button class="secondary" id="testKeyBtn">Test key</button>
       <button class="warn" id="clearKeyBtn">Clear key</button>
     </div>
     <div class="demo-note" id="demoNote">Demo mode uses a local coaching script. It makes no external API calls and is ideal for workshops.</div>
@@ -376,7 +378,9 @@
     openai:  { url: "https://api.openai.com/v1/chat/completions", model: "gpt-4o-mini", host: "api.openai.com" },
     minimax: { url: "https://api.minimax.io/v1/chat/completions", model: "MiniMax-M2.7", host: "api.minimax.io" },
     // Anthropic Messages API, called straight from the browser with the learner's own key (no backend).
-    anthropic: { url: "https://api.anthropic.com/v1/messages", model: "claude-haiku-5-5", host: "api.anthropic.com", anthropic: true }
+    anthropic: { url: "https://api.anthropic.com/v1/messages", model: "claude-haiku-5-5", host: "api.anthropic.com", anthropic: true },
+    // Gemini API (generateContent), called straight from the browser with the learner's own AI Studio key (no backend).
+    gemini:  { url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent", model: "gemini-4-hydrogen", host: "generativelanguage.googleapis.com", gemini: true }
   };
   var KEY_STORAGE = "rp_openai_key";   // OpenAI keeps the original slot; other providers get their own (rp_openai_key_<provider>)
   function keySlot(p) { return p === "openai" ? KEY_STORAGE : KEY_STORAGE + "_" + p; }
@@ -452,6 +456,7 @@
   var keyNotice = document.getElementById("keyNotice");
   var saveKeyBtn = document.getElementById("saveKeyBtn");
   var clearKeyBtn = document.getElementById("clearKeyBtn");
+  var testKeyBtn = document.getElementById("testKeyBtn");
 
   // ---------- Provider handling ----------
   function getProvider() {
@@ -465,6 +470,7 @@
     apiKeyInput.style.display = isDemo ? "none" : "block";
     saveKeyBtn.style.display = isDemo ? "none" : "inline-block";
     clearKeyBtn.style.display = isDemo ? "none" : "inline-block";
+    testKeyBtn.style.display = isDemo ? "none" : "inline-block";
     keyNotice.style.display = isDemo ? "none" : "block";
     keyStatus.style.display = isDemo ? "none" : "block";
     demoNote.style.display = isDemo ? "block" : "none";
@@ -475,6 +481,8 @@
     try { return sessionStorage.getItem(keySlot(getProvider())) || ""; } catch (e) { return ""; }
   }
   function refreshKeyStatus() {
+    testSeq++; // any key test still in flight is now stale
+    testKeyBtn.disabled = false;
     var k = getKey();
     if (k) {
       keyStatus.textContent = "Key saved for this tab (ending …" + k.slice(-4) + ").";
@@ -490,7 +498,9 @@
     try { sessionStorage.setItem(keySlot(getProvider()), v); } catch (e) {}
     apiKeyInput.value = "";
     refreshKeyStatus();
+    testKey(); // check the new key straight away
   });
+  testKeyBtn.addEventListener("click", function () { testKey(); });
   clearKeyBtn.addEventListener("click", function () {
     try { sessionStorage.removeItem(keySlot(getProvider())); } catch (e) {}
     refreshKeyStatus();
@@ -500,6 +510,40 @@
     refreshProviderUI();
     refreshKeyStatus();
   });
+
+  // ---------- API key test ----------
+  // Sends a tiny real request through the same code path as the chat, so a pass means the key, the model
+  // access and the browser connection all work for the selected provider.
+  var testSeq = 0;
+  function testKey() {
+    if (getProvider() === "demo") return;
+    var k = getKey();
+    if (!k) {
+      keyStatus.textContent = "No key saved yet. Paste a key and press Save key first.";
+      keyStatus.style.color = "#b42318";
+      return;
+    }
+    var label = providerSelect.options[providerSelect.selectedIndex].text;
+    var saved = "Key saved for this tab (ending …" + k.slice(-4) + "). ";
+    var seq = ++testSeq;
+    testKeyBtn.disabled = true;
+    keyStatus.textContent = saved + "Testing with " + label + "…";
+    keyStatus.style.color = "#5b6472";
+    callOpenAI([
+      { role: "system", content: "This is a connection test. Reply with the single word OK." },
+      { role: "user", content: "Connection test" }
+    ], function () {
+      if (seq !== testSeq) return;
+      testKeyBtn.disabled = false;
+      keyStatus.textContent = saved + "\u2713 Key works: " + label + " replied.";
+      keyStatus.style.color = "#1a7f37";
+    }, function (err) {
+      if (seq !== testSeq) return;
+      testKeyBtn.disabled = false;
+      keyStatus.textContent = saved + "\u2717 Key test failed. " + err;
+      keyStatus.style.color = "#b42318";
+    });
+  }
 
   // ---------- Chat rendering ----------
   function currentScenario() {
@@ -564,6 +608,7 @@
     if (status === 401) { return "Your API key was rejected (invalid or expired). Check that the key matches the selected provider in Settings and save it again."; }
     if (status === 429) { return "Rate limit or quota reached. Wait a moment and try again, or check your provider usage limits."; }
     if (status === 403) { return "Access denied by the API (403). Your key may not have access to this model."; }
+    if (status === 400 && data && data.error && /api key/i.test(data.error.message || "")) { return "Your API key was rejected (invalid or expired). Check that the key matches the selected provider in Settings and save it again."; }
     var apiMsg = data && data.error && data.error.message ? " Details: " + data.error.message : "";
     return "The AI service returned an error (HTTP " + status + ")." + apiMsg;
   }
@@ -634,6 +679,7 @@
       return;
     }
     if (prov.anthropic) { callAnthropic(prov, key, messages, onOk, onErr); return; }
+    if (prov.gemini) { callGemini(prov, key, messages, onOk, onErr); return; }
     fetch(prov.url, {
       method: "POST",
       headers: {
@@ -688,6 +734,45 @@
         if (data.stop_reason === "refusal") { onErr("Claude declined this request. Rephrase your message and try again."); return; }
         var text = (data.content || []).filter(function (b) { return b.type === "text"; })
                                         .map(function (b) { return b.text; }).join("").trim();
+        if (!text) { onErr("The AI service returned an empty response. Please try again."); return; }
+        onOk(text);
+      });
+    }).catch(function () {
+      onErr("Could not reach " + prov.host + ". Check your internet connection and try again.");
+    });
+  }
+
+  // Gemini API (generateContent): the system prompt goes in systemInstruction and the assistant role is "model".
+  // Gemini 4 Hydrogen ignores temperature and counts thinking tokens against maxOutputTokens, so the request
+  // uses a low thinking level (fast chat) and leaves plenty of room for the visible reply.
+  function callGemini(prov, key, messages, onOk, onErr) {
+    var system = messages.filter(function (m) { return m.role === "system"; }).map(function (m) { return m.content; }).join("\n\n");
+    var contents = messages.filter(function (m) { return m.role !== "system"; }).map(function (m) {
+      return { role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] };
+    });
+    if (contents.length && contents[0].role === "model") {
+      contents.unshift({ role: "user", parts: [{ text: "(The manager has asked you in for a one-to-one conversation.)" }] });
+    }
+    fetch(prov.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": key
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: contents,
+        generationConfig: { maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: "low" } }
+      })
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) { onErr(friendlyError(res.status, data)); return; }
+        if (data.promptFeedback && data.promptFeedback.blockReason) { onErr("Gemini declined this request. Rephrase your message and try again."); return; }
+        var cand = data.candidates && data.candidates[0];
+        var text = ((cand && cand.content && cand.content.parts) || [])
+          .filter(function (p) { return p.text && !p.thought; })
+          .map(function (p) { return p.text; }).join("").trim();
+        if (!text && cand && cand.finishReason === "SAFETY") { onErr("Gemini declined this request. Rephrase your message and try again."); return; }
         if (!text) { onErr("The AI service returned an empty response. Please try again."); return; }
         onOk(text);
       });
