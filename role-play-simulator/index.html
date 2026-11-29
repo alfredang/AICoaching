@@ -269,8 +269,8 @@
     <div class="settings-row">
       <select id="provider" aria-label="Conversation mode">
         <option value="demo">Demo mode — no API key</option>
-        <option value="openai">OpenAI (GPT-4o-mini)</option>
-        <option value="minimax">MiniMax (M2.7)</option>
+        <option value="openai">OpenAI (GPT-6.2 Sol)</option>
+        <option value="minimax">MiniMax (M3.1 Flash)</option>
         <option value="anthropic">Anthropic Claude (Haiku 5.5)</option>
         <option value="gemini">Google Gemini (4 Hydrogen)</option>
       </select>
@@ -375,8 +375,12 @@
 
   var PROVIDERS = {
     demo:    { demo: true, host: "local demo" },
-    openai:  { url: "https://api.openai.com/v1/chat/completions", model: "gpt-4o-mini", host: "api.openai.com" },
-    minimax: { url: "https://api.minimax.io/v1/chat/completions", model: "MiniMax-M2.7", host: "api.minimax.io" },
+    // Both are reasoning models on OpenAI-style Chat Completions: no temperature, reasoning counts against the
+    // output cap, so the request sets a low effort (fast chat) and a cap with room for the visible reply.
+    openai:  { url: "https://api.openai.com/v1/chat/completions", model: "gpt-6.2-sol", host: "api.openai.com",
+               params: { reasoning_effort: "low", max_completion_tokens: 8192 } },
+    minimax: { url: "https://api.minimax.io/v1/chat/completions", model: "MiniMax-M3.1-Flash", host: "api.minimax.io",
+               params: { reasoning_effort: "low", max_tokens: 8192 } },
     // Anthropic Messages API, called straight from the browser with the learner's own key (no backend).
     anthropic: { url: "https://api.anthropic.com/v1/messages", model: "claude-haiku-5-5", host: "api.anthropic.com", anthropic: true },
     // Gemini API (generateContent), called straight from the browser with the learner's own AI Studio key (no backend).
@@ -686,18 +690,15 @@
         "Content-Type": "application/json",
         "Authorization": "Bearer " + key
       },
-      body: JSON.stringify({
-        model: prov.model,
-        messages: messages,
-        temperature: 0.8,
-        max_tokens: 600
-      })
+      body: JSON.stringify(Object.assign({ model: prov.model, messages: messages }, prov.params))
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok) { onErr(friendlyError(res.status, data)); return; }
         var text = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        // Reasoning comes back in a separate field; strip any inline <think> block just in case.
+        text = (text || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
         if (!text) { onErr("The AI service returned an empty response. Please try again."); return; }
-        onOk(text.trim());
+        onOk(text);
       });
     }).catch(function () {
       onErr("Could not reach " + prov.host + ". Check your internet connection and try again.");
